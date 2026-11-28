@@ -1,0 +1,183 @@
+esphome:
+  name: co2-sensor-1
+  friendly_name: CO2 Sensor 1
+
+esp32:
+  board: esp32-c6-devkitm-1
+  framework:
+    type: esp-idf
+
+# Enable logging
+logger:
+
+# Enable Home Assistant API
+api:
+  encryption:
+    key: [YOUR_KEY]
+
+ota:
+  - platform: esphome
+    password: [YOUR_PW]
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  power_save_mode: HIGH     # LIGHT is default on ESP32; HIGH saves more but may drop packets
+  output_power: 15dB       # Lower TX power if your AP is nearby
+  fast_connect: true        # Quicker joins (good with hidden SSIDs); may pick suboptimal AP
+
+  # Enable fallback hotspot (captive portal) in case wifi connection fails
+  ap:
+    ssid: "Co2-Sensor-1 Fallback Hotspot"
+    password: [YOUR_PW]
+
+captive_portal:
+
+external_components:
+  - source:
+      type: git
+      url: https://github.com/lboue/esphome
+      ref: adc_oneshot
+    components: [adc]
+    refresh: 0s
+
+
+# I2C bus for the BME680 devices
+i2c:
+  - id: "i2cbus"
+    sda: GPIO4
+    scl: GPIO5
+    scan: true
+
+
+sensor:
+  - platform: scd4x
+    co2:
+      name: "CO2"
+      on_value_range:
+        - below: 1000
+          then:
+            - light.turn_on:
+                id: rgb_led
+                brightness: 50%
+                red: 0%
+                green: 100%
+                blue: 0%
+        - above: 1000
+          below: 1500
+          then:
+            - light.turn_on:
+                id: rgb_led
+                brightness: 50%
+                red: 100%
+                green: 100%
+                blue: 0%
+        - above: 1500
+          below: 2000
+          then:
+            - light.turn_on:
+                id: rgb_led
+                brightness: 50%
+                red: 100%
+                green: 0%
+                blue: 0%
+        - above: 2000
+          below: 2500
+          then:
+            - light.turn_on:
+                id: rgb_led
+                brightness: 50%
+                red: 100%
+                green: 0%
+                blue: 100%
+        - above: 2500
+          below: 3000
+          then:
+            - light.turn_on:
+                id: rgb_led
+                brightness: 50%
+                red: 0%
+                green: 0%
+                blue: 100%
+        - above: 3000
+          #below: 3500
+          then:
+            - light.turn_on:
+                id: rgb_led
+                brightness: 50%
+                red: 100%
+                green: 100%
+                blue: 100%
+    temperature:
+      name: "Temperature"
+    humidity:
+      name: "Humidity"
+    temperature_offset: 0
+    automatic_self_calibration: true
+    ambient_pressure_compensation: 0
+    #altitude_compensation: 0
+    measurement_mode: single_shot
+    address: 0x62
+    update_interval: 60s
+
+
+  - platform: adc
+    name: "Battery Voltage"
+    pin: GPIO0
+    id: battery_voltage
+    update_interval: 60s                 # 15 minutes, adjust as neccessary
+    filters:
+      - multiply: 2.0
+    on_value:
+      then:
+        - component.update: battery_level # Recompute % immediately after each voltage read
+    internal: true
+
+
+  - platform: template
+    name: "Battery Level"
+    id: battery_level
+    unit_of_measurement: "%"
+    accuracy_decimals: 0
+    update_interval: never                # Only update when voltage updates (via on_value)
+    lambda: |-
+      float v = id(battery_voltage).state;
+      if (v > 4.20) return 100;
+      if (v < 3.20) return 0;
+      const float voltages[]    = {3.90, 3.80, 3.70, 3.60, 3.50, 3.40, 3.30, 3.20};
+      const float percentages[] = {100,   85,   70,   55,   40,   25,   10,    0};
+      for (int i = 0; i < 7; i++) {
+        if (v >= voltages[i+1]) {
+          float slope = (percentages[i+1] - percentages[i]) / (voltages[i+1] - voltages[i]);
+          return percentages[i] + slope * (v - voltages[i]);
+        }
+      }
+      return 0;
+    on_value_range:
+      - below: 20
+        then:
+          - light.turn_on: blue_led_light
+      - above: 21
+        then:
+          - light.turn_off: blue_led_light
+    internal: True
+
+light:
+  - platform: esp32_rmt_led_strip
+    rgb_order: GRB
+    pin: GPIO8
+    num_leds: 1
+    chipset: ws2812
+    name: "RGB LED"
+    id: rgb_led
+
+  - platform: binary
+    name: "Blue LED"
+    id: blue_led_light
+    output: blue_led
+
+output:
+  - platform: gpio
+    id: blue_led
+    pin: GPIO15
+
